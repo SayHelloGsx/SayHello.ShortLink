@@ -47,7 +47,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\modules\SayHello.LiquidGlassTheme\src\SayHello.LiquidGlassTheme.Web\SayHello.LiquidGlassTheme.Web.csproj" />
+    <PackageReference Include="Volo.Abp.AspNetCore.Mvc.UI.Theme.LeptonXLite" Version="5.6.0" />
   </ItemGroup>
 
   <ItemGroup>
