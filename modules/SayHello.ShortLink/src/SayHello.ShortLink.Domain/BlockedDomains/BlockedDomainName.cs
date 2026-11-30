@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
-using System.Net;
 using SayHello.ShortLink.ShortLinks;
 using Volo.Abp;
 
@@ -8,8 +7,10 @@ namespace SayHello.ShortLink.BlockedDomains;
 
 /// <summary>
 /// A blocked domain entry is a DNS host name or an IP address. IP addresses are stored in
-/// their canonical text form (for example <c>[2001:DB8::1]</c> becomes <c>2001:db8::1</c>)
-/// so that they match the normalized host of a target URL.
+/// their canonical text form (for example <c>[2001:DB8::1]</c> becomes <c>2001:db8::1</c>,
+/// <c>16909060</c> and <c>::ffff:1.2.3.4</c> become <c>1.2.3.4</c>) so that they match the
+/// normalized host of a target URL. DNS names also block their subdomains; IP addresses only
+/// block themselves (see <see cref="DomainNameNormalizer.GetMatchCandidates"/>).
 /// </summary>
 public static class BlockedDomainName
 {
@@ -33,28 +34,22 @@ public static class BlockedDomainName
             return false;
         }
 
-        // Uri.CheckHostName accepts the same IPv4 notations as target URLs, such as 0xCB.0.113.5.
-        switch (Uri.CheckHostName(host))
+        // IP literals were already canonicalized by DomainNameNormalizer (including IPv4-mapped IPv6 addresses),
+        // exactly as the hosts of target URLs are, so both sides compare equal.
+        if (DomainNameNormalizer.TryParseIpAddress(host, out _))
         {
-            case UriHostNameType.Dns:
-                normalizedDomain = host;
-                return true;
-            case UriHostNameType.IPv4:
-            case UriHostNameType.IPv6:
-                var address = host.StartsWith('[') && host.EndsWith(']')
-                    ? host[1..^1]
-                    : host;
-                if (address.Contains('%') ||
-                    !IPAddress.TryParse(address, out var ipAddress))
-                {
-                    return false;
-                }
-
-                normalizedDomain = ipAddress.ToString();
-                return true;
-            default:
-                return false;
+            normalizedDomain = host;
+            return true;
         }
+
+        if (host.Contains('%') ||
+            Uri.CheckHostName(host) != UriHostNameType.Dns)
+        {
+            return false;
+        }
+
+        normalizedDomain = host;
+        return true;
     }
 
     public static string Normalize(string? domain)

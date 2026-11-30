@@ -49,6 +49,8 @@ public class TargetUrlValidator : DomainService, ITargetUrlValidator
         string normalizedHost;
         try
         {
+            // Canonicalizes IP literals too (0x1.2.3.4., 16909060., [::ffff:1.2.3.4] => 1.2.3.4), so the blocked
+            // domain lookup below sees the same host as the address check and the redirect-time lookup.
             normalizedHost = DomainNameNormalizer.Normalize(uri.IdnHost);
         }
         catch (ArgumentException)
@@ -56,7 +58,9 @@ public class TargetUrlValidator : DomainService, ITargetUrlValidator
             throw new BusinessException(ShortLinkErrorCodes.InvalidTargetUrl);
         }
 
-        if (IsOwnHost(normalizedHost) ||
+        // IPv6 zone indexes only identify link-local destinations.
+        if (normalizedHost.Contains('%') ||
+            IsOwnHost(normalizedHost) ||
             normalizedHost.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
             normalizedHost.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
         {
@@ -77,7 +81,7 @@ public class TargetUrlValidator : DomainService, ITargetUrlValidator
                 .WithData("Host", normalizedHost);
         }
 
-        if (IPAddress.TryParse(normalizedHost, out var literalAddress))
+        if (DomainNameNormalizer.TryParseIpAddress(normalizedHost, out var literalAddress))
         {
             EnsurePublicAddress(literalAddress);
         }
@@ -141,6 +145,13 @@ public class TargetUrlValidator : DomainService, ITargetUrlValidator
         if (address.IsIPv4MappedToIPv6)
         {
             address = address.MapToIPv4();
+        }
+
+        // A NAT64 well-known prefix address reaches the embedded IPv4 address, which RFC 6052 requires to be global.
+        if (DomainNameNormalizer.TryGetNat64EmbeddedIPv4(address, out var embeddedIPv4) &&
+            !IsPublicAddress(embeddedIPv4))
+        {
+            return false;
         }
 
         if (IPAddress.IsLoopback(address) ||

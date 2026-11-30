@@ -1,13 +1,17 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using SayHello.ShortLink.BlockedDomains;
 using SayHello.ShortLink.Common.BlockedDomains;
 using SayHello.ShortLink.EntityFrameworkCore;
 using SayHello.ShortLink.Public.ShortLinks;
 using SayHello.ShortLink.ShortLinkDomains;
 using Shouldly;
+using Volo.Abp;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Guids;
+using Volo.Abp.MultiTenancy;
 using Volo.Abp.Users;
 using Xunit;
 
@@ -146,5 +150,114 @@ public class ShortLinkAppServiceTests : ShortLinkEntityFrameworkCoreTestBase, IA
         result.BlockedDomain.ShouldBe(targetHost);
         result.BlockedReason.ShouldBe("Unsafe destination");
         (await _appService.GetAsync(created.Id)).TotalVisitCount.ShouldBe(0);
+    }
+
+    // 1.2.3.4 is a public IP, so TargetUrlValidator.IsPublicAddress allows it and only the blacklist can block it.
+    [Theory]
+    [InlineData("http://1.2.3.4/")]
+    [InlineData("http://0x1.2.3.4/")]
+    [InlineData("http://1.2.3.4./")]
+    [InlineData("http://[::ffff:1.2.3.4]/")]
+    [InlineData("http://[::ffff:102:304]/")]
+    [InlineData("http://0x1.2.3.4./")]
+    [InlineData("http://16909060./")]
+    [InlineData("http://1.2.772./")]
+    [InlineData("http://[64:ff9b::102:304]/")]
+    public async Task Create_Should_Reject_Every_Notation_Of_A_Blocked_Public_Ip(string targetUrl)
+    {
+        var tenantId = Guid.NewGuid();
+        var currentTenant = GetRequiredService<ICurrentTenant>();
+        using (currentTenant.Change(tenantId))
+        {
+            await WithUnitOfWorkAsync(async () =>
+            {
+                var domain = await GetRequiredService<ShortLinkDomainManager>()
+                    .CreateAsync("https://go.example.test");
+                await GetRequiredService<IShortLinkDomainRepository>()
+                    .InsertAsync(domain, autoSave: true);
+                await _blockedDomainRepository.InsertAsync(
+                    new BlockedDomain(_guidGenerator.Create(), tenantId, "1.2.3.4", "Blocked IP"),
+                    autoSave: true);
+            });
+
+            var exception = await Should.ThrowAsync<BusinessException>(() =>
+                _appService.CreateAsync(new CreateShortLinkDto
+                {
+                    Origin = "https://go.example.test",
+                    TargetUrl = targetUrl
+                }));
+
+            exception.Code.ShouldBe(ShortLinkErrorCodes.BlockedTargetDomain);
+        }
+    }
+
+    [Theory]
+    [InlineData("http://1.2.3.4/", null)]
+    [InlineData("http://0x1.2.3.4/", null)]
+    [InlineData("http://1.2.3.4./", null)]
+    [InlineData("http://[::ffff:1.2.3.4]/", "http://[::ffff:1.2.3.4]/")]
+    [InlineData("http://[::ffff:102:304]/", "http://[::ffff:102:304]/")]
+    [InlineData("http://0x1.2.3.4./", "http://0x1.2.3.4./")]
+    [InlineData("http://16909060./", "http://16909060./")]
+    [InlineData("http://1.2.772./", "http://1.2.772./")]
+    [InlineData("http://[64:ff9b::102:304]/", null)]
+    public async Task Resolve_Should_Block_Every_Notation_Of_A_Blocked_Public_Ip(
+        string createTargetUrl,
+        string? legacyStoredTargetUrl)
+    {
+        var tenantId = Guid.NewGuid();
+        var currentTenant = GetRequiredService<ICurrentTenant>();
+        var dbContextProvider = GetRequiredService<IDbContextProvider<ShortLinkDbContext>>();
+
+        using (currentTenant.Change(tenantId))
+        {
+            await WithUnitOfWorkAsync(async () =>
+            {
+                var domain = await GetRequiredService<ShortLinkDomainManager>()
+                    .CreateAsync("https://go.example.test");
+                await GetRequiredService<IShortLinkDomainRepository>()
+                    .InsertAsync(domain, autoSave: true);
+            });
+
+            var created = await _appService.CreateAsync(new CreateShortLinkDto
+            {
+                Origin = "https://go.example.test",
+                TargetUrl = createTargetUrl,
+                CustomCode = $"I{Guid.NewGuid():N}"[..8]
+            });
+
+            // Simulate links stored before IP canonicalization existed so redirect-time blocking is verified directly.
+            if (legacyStoredTargetUrl is not null)
+            {
+                await WithUnitOfWorkAsync(async () =>
+                {
+                    var dbContext = await dbContextProvider.GetDbContextAsync();
+                    await dbContext.ShortLinks
+                        .Where(x => x.Id == created.Id)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.TargetUrl, legacyStoredTargetUrl));
+                });
+            }
+
+            await WithUnitOfWorkAsync(() =>
+                _blockedDomainRepository.InsertAsync(
+                    new BlockedDomain(_guidGenerator.Create(), tenantId, "1.2.3.4", "Blocked IP"),
+                    autoSave: true));
+            await _blockedDomainCache.InvalidateAsync("1.2.3.4");
+
+            var result = await _redirectAppService.ResolveAsync(
+                created.Origin!,
+                created.Namespace,
+                created.Code,
+                new RecordShortLinkVisitDto
+                {
+                    IpAddress = "203.0.113.10",
+                    UserAgent = "Mozilla/5.0 Chrome/120.0"
+                });
+
+            result.Status.ShouldBe(ShortLinkResolutionStatus.Blocked);
+            result.BlockedDomain.ShouldBe("1.2.3.4");
+            result.BlockedReason.ShouldBe("Blocked IP");
+            (await _appService.GetAsync(created.Id)).TotalVisitCount.ShouldBe(0);
+        }
     }
 }

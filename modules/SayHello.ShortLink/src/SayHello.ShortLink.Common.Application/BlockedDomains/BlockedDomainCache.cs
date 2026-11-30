@@ -115,9 +115,11 @@ public class BlockedDomainCache : IBlockedDomainCache, ITransientDependency
         var indexKey = GetIndexKey(tenantId);
         var index = await _hostIndexCache.GetAsync(indexKey, token: cancellationToken) ??
                     new BlockedDomainHostIndexCacheItem();
+        // Uses the same matching rules as the repository: DNS names affect their subdomains, IP addresses
+        // only affect themselves (and NAT64 addresses embedding them).
         var affectedHosts = index.Hosts
             .Where(host => DomainNameNormalizer
-                .GetParentCandidates(host)
+                .GetMatchCandidates(host)
                 .Any(normalizedDomains.Contains))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();

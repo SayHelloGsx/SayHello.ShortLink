@@ -44,6 +44,10 @@ public class TargetUrlValidatorTests
     [InlineData("http://169.254.1.1")]
     [InlineData("http://[::1]")]
     [InlineData("http://[fc00::1]")]
+    [InlineData("http://[::ffff:10.0.0.1]")]
+    [InlineData("http://0x7f.1./")]
+    [InlineData("http://[64:ff9b::a00:1]")]
+    [InlineData("http://[fe80::1%25eth0]")]
     public async Task ValidateAsync_Should_Reject_NonPublic_Literal_Address(string target)
     {
         var validator = CreateValidator();
@@ -52,6 +56,48 @@ public class TargetUrlValidatorTests
             () => validator.ValidateAsync(target));
 
         exception.Code.ShouldBe(ShortLinkErrorCodes.UnsafeTargetUrl);
+    }
+
+    // 1.2.3.4 is a public address, so the blocked domain lookup is the only check that can reject these URLs.
+    [Theory]
+    [InlineData("http://1.2.3.4/")]
+    [InlineData("http://0x1.2.3.4/")]
+    [InlineData("http://1.2.3.4./")]
+    [InlineData("http://[::ffff:1.2.3.4]/")]
+    [InlineData("http://[::FFFF:102:304]/")]
+    [InlineData("http://0x1.2.3.4./")]
+    [InlineData("http://16909060./")]
+    [InlineData("http://1.2.772./")]
+    [InlineData("http://01.02.03.04./")]
+    public async Task ValidateAsync_Should_Look_Up_Every_Ip_Notation_By_Its_Canonical_Address(string target)
+    {
+        _blockedDomains
+            .IsBlockedAsync("1.2.3.4", Arg.Any<CancellationToken>())
+            .Returns(true);
+        var validator = CreateValidator();
+
+        var exception = await Should.ThrowAsync<BusinessException>(
+            () => validator.ValidateAsync(target));
+
+        exception.Code.ShouldBe(ShortLinkErrorCodes.BlockedTargetDomain);
+        exception.Data["Host"].ShouldBe("1.2.3.4");
+        await _resolver.DidNotReceiveWithAnyArgs()
+            .ResolveAsync(default!, default);
+    }
+
+    [Theory]
+    [InlineData("http://[::ffff:1.2.3.4]/a?b=1", "http://1.2.3.4/a?b=1")]
+    [InlineData("http://16909060.:8080/a", "http://1.2.3.4:8080/a")]
+    [InlineData("https://[2001:4860:4860:0:0:0:0:8888]/", "https://[2001:4860:4860::8888]/")]
+    public async Task ValidateAsync_Should_Store_The_Canonical_Ip_Address(
+        string target,
+        string expectedUrl)
+    {
+        var validator = CreateValidator();
+
+        var result = await validator.ValidateAsync(target);
+
+        result.NormalizedUrl.ShouldBe(expectedUrl);
     }
 
     [Fact]

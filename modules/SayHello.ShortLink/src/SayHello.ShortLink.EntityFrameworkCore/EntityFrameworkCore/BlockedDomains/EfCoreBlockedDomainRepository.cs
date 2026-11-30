@@ -42,7 +42,7 @@ public class EfCoreBlockedDomainRepository :
         string normalizedHost,
         CancellationToken cancellationToken = default)
     {
-        var candidates = DomainNameNormalizer.GetParentCandidates(normalizedHost);
+        var candidates = DomainNameNormalizer.GetMatchCandidates(normalizedHost);
 
         return await (await GetDbSetAsync())
             .AsNoTracking()
