@@ -43,7 +43,7 @@ RUN sed -i "s|https://registry\.npmjs\.org/|${NPM_REGISTRY%/}/|g" \
         --output /out/migrator \
         /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21 AS web
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble@sha256:8f53668f73aeeaa7a97b2306c11c982889bbb9e2f30f2054e791ebc42658aa1c AS web
 
 WORKDIR /app
 RUN apt-get update \
@@ -57,7 +57,7 @@ ENV ASPNETCORE_URLS=http://+:8080
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "SayHello.ShortLink.WebHost.Web.dll"]
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21 AS migrator
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble@sha256:8f53668f73aeeaa7a97b2306c11c982889bbb9e2f30f2054e791ebc42658aa1c AS migrator
 
 WORKDIR /app
 COPY --from=build --chown=app:app /out/migrator .
